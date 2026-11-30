@@ -19,6 +19,9 @@
   #touchUI{position:fixed;inset:0;z-index:4;display:none;pointer-events:none}
   #joyBase{position:absolute;left:26px;bottom:90px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.35)}
   #joyKnob{position:absolute;left:41px;top:41px;width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.5)}
+  #lookBase{position:absolute;right:26px;bottom:250px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.35)}
+  #lookKnob{position:absolute;left:41px;top:41px;width:38px;height:38px;border-radius:50%;background:rgba(180,220,255,.55)}
+  #hearts{position:fixed;top:8px;left:50%;transform:translateX(-50%);color:#ff4444;font-size:18px;letter-spacing:2px;text-shadow:1px 1px #000;z-index:5;pointer-events:none}
   .tbtn{position:absolute;pointer-events:auto;width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.4);color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center;text-shadow:1px 1px #000;user-select:none;-webkit-user-select:none}
   #btnJump{right:30px;bottom:96px}
   #btnMine{right:112px;bottom:150px}
@@ -29,10 +32,12 @@
 </head>
 <body>
 <div id="ui"></div>
+<div id="hearts"></div>
 <div id="cross">+</div>
 <div id="hotbar"></div>
 <div id="touchUI">
   <div id="joyBase"><div id="joyKnob"></div></div>
+  <div id="lookBase"><div id="lookKnob"></div></div>
   <div class="tbtn" id="btnJump">JUMP</div>
   <div class="tbtn" id="btnMine">MINE</div>
   <div class="tbtn" id="btnPlace">BUILD</div>
@@ -213,6 +218,11 @@ function genChunk(cx,cz){
     }
     if(h>40 && hash2(x+999,z+999)<.03 && h<WORLD_H-1) c[idx(lx,h+1,lz)]=GLOWSTONE;
   }
+  // structures: deterministic per chunk
+  const sr=hash2(cx*91+7,cz*57+3);
+  const sh=heightAt(cx*CH+16,cz*CH+16);
+  if(sr<.10) buildHut(c,8+((hash2(cx,cz)*16)|0),8+((hash2(cz,cx)*16)|0),heightAt(cx*CH+16,cz*CH+16));
+  else if(sr<.18) buildRuin(c,10+((hash2(cx*3,cz*5)*10)|0),10+((hash2(cz*3,cx*5)*10)|0),sh);
 }
 
 // ============ Rendering / meshing ============
@@ -308,7 +318,7 @@ function rebuildDirty(){
 }
 
 // ============ Player & physics ============
-const player={pos:new THREE.Vector3(8,50,8), vel:new THREE.Vector3(), yaw:0, pitch:0, onGround:false, fly:false};
+const player={pos:new THREE.Vector3(8,50,8), vel:new THREE.Vector3(), yaw:0, pitch:0, onGround:false, fly:false, hp:10};
 const EYE=1.62, HW=.3, HH=1.8;
 const keys={};
 let inMode=null, playing=false;
@@ -431,6 +441,9 @@ document.addEventListener('mousedown',e=>{
 });
 document.addEventListener('contextmenu',e=>e.preventDefault());
 function doMine(){ const hit=raycast(); if(hit) setBlock(hit.x,hit.y,hit.z,AIR); }
+// punch takes priority when a mob is in reach
+const _doMineBlocks=()=>{ const hit=raycast(); if(hit) setBlock(hit.x,hit.y,hit.z,AIR); };
+doMine=()=>{ if(!punchMob()) _doMineBlocks(); };
 function doPlace(){
   const hit=raycast(); if(!hit) return;
   const nx=hit.x+hit.face[0], ny=hit.y+hit.face[1], nz=hit.z+hit.face[2];
@@ -484,34 +497,42 @@ document.addEventListener('pointerlockchange',()=>{
   if(inMode=='keyboard'&&!document.pointerLockElement&&playing) pauseToMenu();
 });
 
-// ============ Touch controls ============
-let joyPid=null, lookPid=null, joyCX=0, joyCY=0, lookLX=0, lookLY=0, mineTimer=null;
+// ============ Touch controls (dual stick) ============
+let joyPid=null, lookPid=null, joyCX=0, joyCY=0, lookCX=0, lookCY=0, mineTimer=null;
+const virtLook={x:0,y:0};
 const joyBase=document.getElementById('joyBase'), joyKnob=document.getElementById('joyKnob');
+const lookBase=document.getElementById('lookBase'), lookKnob=document.getElementById('lookKnob');
 renderer.domElement.addEventListener('pointerdown',e=>{
   if(!playing||inMode!='touch') return;
   if(joyPid===null && e.clientX<innerWidth*.45 && e.clientY>innerHeight*.30){
     joyPid=e.pointerId; joyCX=e.clientX; joyCY=e.clientY;
     joyBase.style.left=(joyCX-60)+'px'; joyBase.style.top=(joyCY-60)+'px'; joyBase.style.bottom='auto';
-  } else if(lookPid===null){
-    lookPid=e.pointerId; lookLX=e.clientX; lookLY=e.clientY;
+  } else if(lookPid===null && e.clientX>innerWidth*.5){
+    lookPid=e.pointerId; lookCX=e.clientX; lookCY=e.clientY;
+    lookBase.style.right='auto'; lookBase.style.left=(lookCX-60)+'px'; lookBase.style.top=(lookCY-60)+'px'; lookBase.style.bottom='auto';
   }
 });
+function stickMove(pid, cx, cy, knob){
+  return function(e){
+    if(e.pointerId!=pid) return;
+    let dx=e.clientX-cx, dy=e.clientY-cy;
+    const d=Math.hypot(dx,dy); if(d>44){dx*=44/d; dy*=44/d;}
+    knob.style.left=(41+dx)+'px'; knob.style.top=(41+dy)+'px';
+    return [dx/44, dy/44];
+  };
+}
 renderer.domElement.addEventListener('pointermove',e=>{
   if(e.pointerId==joyPid){
-    let dx=e.clientX-joyCX, dy=e.clientY-joyCY;
-    const d=Math.hypot(dx,dy); if(d>44){dx*=44/d; dy*=44/d;}
-    joyKnob.style.left=(41+dx)+'px'; joyKnob.style.top=(41+dy)+'px';
-    virt.x=dx/44; virt.z=-dy/44;
+    const v=stickMove(joyPid,joyCX,joyCY,joyKnob)(e);
+    if(v){virt.x=v[0]; virt.z=-v[1];}
   } else if(e.pointerId==lookPid){
-    player.yaw-=(e.clientX-lookLX)*.005;
-    player.pitch-=(e.clientY-lookLY)*.005;
-    player.pitch=Math.max(-1.55,Math.min(1.55,player.pitch));
-    lookLX=e.clientX; lookLY=e.clientY;
+    const v=stickMove(lookPid,lookCX,lookCY,lookKnob)(e);
+    if(v){virtLook.x=v[0]; virtLook.y=v[1];}
   }
 });
 function endPointer(e){
   if(e.pointerId==joyPid){joyPid=null;virt.x=0;virt.z=0;joyKnob.style.left='41px';joyKnob.style.top='41px';joyBase.style.left='26px';joyBase.style.top='auto';joyBase.style.bottom='90px';}
-  if(e.pointerId==lookPid) lookPid=null;
+  if(e.pointerId==lookPid){lookPid=null;virtLook.x=0;virtLook.y=0;lookKnob.style.left='41px';lookKnob.style.top='41px';lookBase.style.left='auto';lookBase.style.top='auto';lookBase.style.right='26px';lookBase.style.bottom='250px';}
 }
 renderer.domElement.addEventListener('pointerup',endPointer);
 renderer.domElement.addEventListener('pointercancel',endPointer);
@@ -547,11 +568,141 @@ function pollGamepad(dt){
   prevBtns=gp.buttons.map(b=>b.pressed);
 }
 
+// ============ Structures (huts & ruins) ============
+function buildHut(c,lx,lz,h){
+  if(lx<6||lx>CH-7||lz<6||lz>CH-7||h<SEA+1||h>WORLD_H-8) return;
+  const W=5,D=6,wallH=3;
+  for(let dx=0;dx<W;dx++)for(let dz=0;dz<D;dz++){
+    c[idx(lx+dx,h,lz+dz)]=PLANKS; // floor
+    for(let y=1;y<=wallH;y++){
+      const edge=dx==0||dx==W-1||dz==0||dz==D-1;
+      const corner=(dx==0||dx==W-1)&&(dz==0||dz==D-1);
+      const door=dx==2&&dz==0&&y<=2;
+      const win=(dz==0||dz==D-1)&&y==2&&(dx==1||dx==W-2);
+      c[idx(lx+dx,h+y,lz+dz)] = door?AIR : corner?WOOD : edge?(win?GLASS:PLANKS) : AIR;
+    }
+    c[idx(lx+dx,h+wallH+1,lz+dz)]=PLANKS; // roof
+  }
+  c[idx(lx+2,h+wallH,lz+3)]=GLOWSTONE;
+}
+function buildRuin(c,lx,lz,h){
+  if(lx<5||lx>CH-6||lz<5||lz>CH-6||h<SEA+1||h>WORLD_H-9) return;
+  const R=3,H=3+(hash2(lx,lz)*4|0);
+  for(let dx=-R;dx<=R;dx++)for(let dz=-R;dz<=R;dz++){
+    const d=Math.hypot(dx,dz);
+    if(d>R||d<R-.9) continue;
+    for(let y=1;y<=H;y++){
+      if(hash2(lx+dx*7+y,lz+dz*13)<.25) continue; // crumble gaps
+      c[idx(lx+dx,h+y,lz+dz)]=STONE;
+    }
+  }
+  if(hash2(lx*3,lz*5)<.5) c[idx(lx,h+1,lz)]=GLOWSTONE;
+}
+
+// ============ Mobs ============
+const mobs=[];
+const heartsEl=document.getElementById('hearts');
+function partMesh(w,h,d,color,x,y,z,group,transparent){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+    new THREE.MeshLambertMaterial({color, transparent:!!transparent, opacity:transparent?.7:1}));
+  m.position.set(x,y,z); group.add(m); return m;
+}
+function makeMob(type){
+  const g=new THREE.Group();
+  if(type=='pig'){ partMesh(.8,.55,1.1,0xf0a0a8,0,.55,0,g); partMesh(.5,.5,.5,0xf0a0a8,0,.75,.75,g); partMesh(.2,.14,.08,0xd97a86,0,.68,1.02,g);
+    for(const [x,z] of [[-.25,.4],[.25,.4],[-.25,-.4],[.25,-.4]]) partMesh(.18,.4,.18,0xd88890,x,.2,z,g); }
+  else if(type=='sheep'){ partMesh(.9,.7,1.2,0xeeeeee,0,.75,0,g); partMesh(.42,.42,.45,0xbbb0a8,0,.85,.8,g);
+    for(const [x,z] of [[-.25,.4],[.25,.4],[-.25,-.4],[.25,-.4]]) partMesh(.16,.45,.16,0x8a8078,x,.22,z,g); }
+  else { partMesh(.8,.8,.8,0x55cc55,0,.4,0,g,true); } // slime
+  return g;
+}
+function groundY(x,z){
+  const bx=Math.floor(x),bz=Math.floor(z);
+  for(let y=WORLD_H-1;y>0;y--){ const b=getBlock(bx,y,bz); if(b&&b!=WATER&&b!=LEAVES) return y+1; }
+  return SEA+1;
+}
+function spawnMob(type,x,z){
+  const m={type, pos:new THREE.Vector3(x,groundY(x,z),z), yaw:Math.random()*6.28, timer:Math.random()*2, hp:type=='slime'?2:3, mesh:makeMob(type), hurt:0};
+  scene.add(m.mesh); mobs.push(m);
+}
+function damagePlayer(n){
+  player.hp-=n;
+  if(player.hp<=0){
+    player.hp=10;
+    let h=heightAt(8,8); player.pos.set(8.5,Math.max(h,SEA)+3,8.5); player.vel.set(0,0,0);
+  }
+}
+function updateMobs(dt,t){
+  const dayAmt=Math.sin(dayTime*Math.PI*2);
+  for(let i=mobs.length-1;i>=0;i--){
+    const m=mobs[i];
+    const distP=m.pos.distanceTo(player.pos);
+    if(distP>90){ scene.remove(m.mesh); mobs.splice(i,1); continue; }
+    m.timer-=dt; m.hurt-=dt;
+    let speed=0;
+    if(m.type=='slime'){
+      if(distP<14){ // chase
+        m.yaw=Math.atan2(player.pos.x-m.pos.x, player.pos.z-m.pos.z);
+        speed=2.6;
+        if(m.pos.y<=groundY(m.pos.x,m.pos.z)+.05){ m.hop=6; } // hop toward player
+      } else if(m.timer<=0){ m.timer=1+Math.random()*2; m.yaw=Math.random()*6.28; m.walk=Math.random()<.6; }
+      if(distP<1.3 && m.hurt<=0){ damagePlayer(1); m.hurt=1.2; player.vel.y=6; }
+      speed=speed||((m.walk&&m.timer>0)?1.2:0);
+    } else {
+      if(m.timer<=0){ m.timer=2+Math.random()*3; m.yaw=Math.random()*6.28; m.walk=Math.random()<.5; }
+      speed=(m.walk&&m.timer>0)?1.3:0;
+    }
+    if(speed>0 && m.hurt<=0){
+      const nx=m.pos.x+Math.sin(m.yaw)*speed*dt, nz=m.pos.z+Math.cos(m.yaw)*speed*dt;
+      const gy=groundY(nx,nz);
+      const curGy=groundY(m.pos.x,m.pos.z);
+      if(gy<=curGy+1 && gy<WORLD_H-2 && getBlock(Math.floor(nx),gy,Math.floor(nz))!=WATER){
+        m.pos.x=nx; m.pos.z=nz;
+        m.pos.y += (gy-m.pos.y)*Math.min(1,dt*10); // follow terrain
+      } else m.yaw+=2.5;
+    }
+    if(m.hop){ m.hopV=(m.hopV||0)-20*dt; m.pos.y+=m.hopV*dt; const g=groundY(m.pos.x,m.pos.z); if(m.pos.y<=g){m.pos.y=g;m.hopV=0;} }
+    m.mesh.position.copy(m.pos);
+    m.mesh.rotation.y=m.yaw;
+    // hurt flash
+    m.mesh.children.forEach(c=>{ c.material.color.offsetHSL(0,0, m.hurt>0? .4*dt: -.4*dt*(c.userData.h?.5:0)); });
+  }
+  // spawn upkeep
+  if(mobs.length<10 && Math.random()<dt*.3){
+    const ang=Math.random()*6.28, r=25+Math.random()*30;
+    const x=player.pos.x+Math.sin(ang)*r, z=player.pos.z+Math.cos(ang)*r;
+    const gy=groundY(x,z);
+    if(gy>SEA+1 && gy<WORLD_H-2){
+      spawnMob(dayAmt<0&&Math.random()<.6?'slime':(Math.random()<.5?'pig':'sheep'), x, z);
+    }
+  }
+}
+function punchMob(){
+  const dir=new THREE.Vector3(0,0,-1).applyEuler(new THREE.Euler(player.pitch,player.yaw,0,'YXZ'));
+  const o=player.pos.clone(); o.y+=EYE;
+  for(const m of mobs){
+    const to=m.pos.clone(); to.y+=.5; to.sub(o);
+    if(to.length()<3.5 && to.normalize().dot(dir)>.85){
+      m.hp--; m.hurt=.5; m.hop=5; m.yaw=Math.atan2(to.x,to.z);
+      if(m.hp<=0){ scene.remove(m.mesh); mobs.splice(mobs.indexOf(m),1); }
+      return true;
+    }
+  }
+  return false;
+}
+
 // ============ Boot ============
 for(let cx=-RADIUS;cx<=RADIUS;cx++)for(let cz=-RADIUS;cz<=RADIUS;cz++) genChunk(cx,cz);
 for(let cx=-RADIUS;cx<=RADIUS;cx++)for(let cz=-RADIUS;cz<=RADIUS;cz++) buildChunk(cx,cz);
 // spawn on surface
 { let h=heightAt(8,8); if(h<SEA)h=SEA; player.pos.set(8.5,h+3,8.5); }
+// starting animals
+for(let i=0;i<6;i++){
+  const ang=Math.random()*6.28,r=8+Math.random()*20;
+  const x=8+Math.sin(ang)*r,z=8+Math.cos(ang)*r;
+  const gy=groundY(x,z);
+  if(gy>SEA+1) spawnMob(Math.random()<.5?'pig':'sheep',x,z);
+}
 
 const ui=document.getElementById('ui');
 let last=performance.now(), fpsT=0, frames=0, fps=0;
@@ -560,8 +711,13 @@ function loop(now){
   const dt=Math.min(.05,(now-last)/1000); last=now;
   if(playing){
     if(inMode=='gamepad') pollGamepad(dt);
+    if(inMode=='touch'){
+      player.yaw-=virtLook.x*2.6*dt;
+      player.pitch=Math.max(-1.55,Math.min(1.55,player.pitch-virtLook.y*2.0*dt));
+    }
     step(dt);
   }
+  updateMobs(dt,now/1000);
   rebuildDirty();
   updateSky(dt);
   const hit=playing?raycast():null;
@@ -571,7 +727,8 @@ function loop(now){
   camera.rotation.set(player.pitch,player.yaw,0,'YXZ');
   frames++; fpsT+=dt; if(fpsT>.5){fps=Math.round(frames/fpsT);frames=0;fpsT=0;}
   const p=player.pos;
-  ui.textContent=`${BLOCKS[HOTBAR[selected]].name}  |  fps ${fps}  |  xyz ${p.x|0},${p.y|0},${p.z|0}  ${player.fly?'| FLY':''}${inWater()?' | swimming':''}${fastTime?' | time x10':''}${inMode?' | '+inMode:''}`;
+  ui.textContent=`${BLOCKS[HOTBAR[selected]].name}  |  fps ${fps}  |  ${player.fly?'FLY ':''}${inWater()?'swim ':''}${inMode||''}`;
+  heartsEl.textContent='❤'.repeat(Math.max(0,Math.ceil(player.hp)))+'·'.repeat(Math.max(0,10-Math.ceil(player.hp)));
   renderer.render(scene,camera);
 }
 loop(performance.now());
