@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>BlockCraft — a tiny Minecraft</title>
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:monospace}
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:monospace;position:fixed;inset:0;touch-action:none}
   #ui{position:fixed;top:8px;left:8px;color:#fff;text-shadow:1px 1px #000;font-size:13px;z-index:5;pointer-events:none}
   #cross{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:22px;z-index:5;pointer-events:none;text-shadow:0 0 2px #000}
   #hotbar{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);display:flex;gap:4px;z-index:5}
@@ -12,7 +12,18 @@
   .slot.sel{border-color:#fff;box-shadow:0 0 6px #fff}
   .slot canvas{width:100%;height:100%}
   .slot .k{position:absolute;top:1px;left:3px;color:#fff;font-size:10px;text-shadow:1px 1px #000}
-  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);color:#fff;font-size:18px;text-align:center;z-index:10;cursor:pointer}
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);color:#fff;font-size:18px;text-align:center;z-index:10}
+  #modeBtns{display:flex;flex-direction:column;gap:10px;margin:14px 0;align-items:center}
+  #modeBtns button{font:inherit;font-size:16px;padding:10px 22px;border-radius:8px;border:2px solid #9cf;background:rgba(20,40,80,.85);color:#fff;cursor:pointer;min-width:220px}
+  #modeBtns button:active{background:#3a6db0}
+  #touchUI{position:fixed;inset:0;z-index:4;display:none;pointer-events:none}
+  #joyBase{position:absolute;left:26px;bottom:90px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.35)}
+  #joyKnob{position:absolute;left:41px;top:41px;width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.5)}
+  .tbtn{position:absolute;pointer-events:auto;width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.4);color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center;text-shadow:1px 1px #000;user-select:none;-webkit-user-select:none}
+  #btnJump{right:30px;bottom:96px}
+  #btnMine{right:112px;bottom:150px}
+  #btnPlace{right:30px;bottom:190px}
+  #btnFly{right:112px;bottom:64px;font-size:10px}
   #info{font-size:11px;line-height:1.5;color:#ccc;margin-top:10px}
 </style>
 </head>
@@ -20,12 +31,21 @@
 <div id="ui"></div>
 <div id="cross">+</div>
 <div id="hotbar"></div>
+<div id="touchUI">
+  <div id="joyBase"><div id="joyKnob"></div></div>
+  <div class="tbtn" id="btnJump">JUMP</div>
+  <div class="tbtn" id="btnMine">MINE</div>
+  <div class="tbtn" id="btnPlace">BUILD</div>
+  <div class="tbtn" id="btnFly">FLY</div>
+</div>
 <div id="overlay"><div>
   <div>BLOCKCRAFT</div>
-  <div style="margin-top:8px">Click to play</div>
-  <div id="info">WASD move · Space jump · Shift sneak · Mouse look<br>
-  Left click break · Right click place · 1-6 select block<br>
-  F toggle flight · T toggle time speed · Esc release mouse</div>
+  <div id="modeBtns">
+    <button data-mode="keyboard">⌨ Keyboard &amp; Mouse</button>
+    <button data-mode="touch">📱 Touch</button>
+    <button data-mode="gamepad">🎮 Gamepad</button>
+  </div>
+  <div id="info" style="font-size:12px;color:#bbb"></div>
 </div></div>
 <script src="three.min.js"></script>
 <script>
@@ -291,6 +311,8 @@ function rebuildDirty(){
 const player={pos:new THREE.Vector3(8,50,8), vel:new THREE.Vector3(), yaw:0, pitch:0, onGround:false, fly:false};
 const EYE=1.62, HW=.3, HH=1.8;
 const keys={};
+let inMode=null, playing=false;
+const virt={x:0,z:0,jump:false,down:false};
 addEventListener('keydown',e=>{ keys[e.code]=true;
   if(e.code=='KeyF'){player.fly=!player.fly; player.vel.y=0;}
   if(e.code.startsWith('Digit')){const n=+e.code[5]; if(n>=1&&n<=HOTBAR.length) select(n-1);}
@@ -321,21 +343,26 @@ function step(dt){
   const speed=player.fly?14:(keys.ShiftLeft?2.2:5.2);
   const fwd=new THREE.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw));
   const right=new THREE.Vector3(-fwd.z,0,fwd.x);
+  const ix=(keys.KeyD?1:0)-(keys.KeyA?1:0)+virt.x;
+  const iz=(keys.KeyW?1:0)-(keys.KeyS?1:0)+virt.z;
+  const jumpKey=keys.Space||virt.jump, downKey=keys.ShiftLeft||virt.down;
   const move=new THREE.Vector3();
-  if(keys.KeyW)move.add(fwd); if(keys.KeyS)move.sub(fwd);
-  if(keys.KeyD)move.add(right); if(keys.KeyA)move.sub(right);
+  if(iz>0.02)move.add(fwd.clone().multiplyScalar(Math.min(1,iz)));
+  else if(iz<-0.02)move.sub(fwd.clone().multiplyScalar(Math.min(1,-iz)));
+  if(ix>0.02)move.add(right.clone().multiplyScalar(Math.min(1,ix)));
+  else if(ix<-0.02)move.sub(right.clone().multiplyScalar(Math.min(1,-ix)));
   if(move.lengthSq())move.normalize().multiplyScalar(speed);
   const wet=inWater();
   if(player.fly){
-    player.vel.y = keys.Space?8 : keys.ShiftLeft?-8 : 0;
+    player.vel.y = jumpKey?8 : downKey?-8 : 0;
   } else if(wet){
-    player.vel.y += (keys.Space? 16 : -8)*dt;
+    player.vel.y += (jumpKey? 16 : -8)*dt;
     player.vel.y=Math.max(-4,Math.min(4,player.vel.y*.98));
     player.vel.x=move.x*.6; player.vel.z=move.z*.6;
   } else {
     player.vel.x=move.x; player.vel.z=move.z;
     player.vel.y-=24*dt;
-    if(keys.Space&&player.onGround){player.vel.y=8.2; player.onGround=false;}
+    if(jumpKey&&player.onGround){player.vel.y=8.2; player.onGround=false;}
   }
   // integrate axis-by-axis
   const p=player.pos;
@@ -398,24 +425,22 @@ HOTBAR.forEach((id,i)=>{
 function select(i){selected=i; [...hotbarEl.children].forEach((s,j)=>s.classList.toggle('sel',j==i));}
 
 document.addEventListener('mousedown',e=>{
-  if(document.pointerLockElement!==renderer.domElement) return;
-  const hit=raycast();
-  if(!hit) return;
-  if(e.button==0){ // break
-    setBlock(hit.x,hit.y,hit.z,AIR);
-    // water fill from sides
-  } else if(e.button==2){
-    const nx=hit.x+hit.face[0], ny=hit.y+hit.face[1], nz=hit.z+hit.face[2];
-    const cur=getBlock(nx,ny,nz);
-    if(!cur||cur==WATER){
-      // don't place inside self
-      const px=Math.floor(player.pos.x),pz=Math.floor(player.pos.z);
-      const inside = nx==px&&nz==pz&&(ny==Math.floor(player.pos.y)||ny==Math.floor(player.pos.y+1));
-      if(!inside) setBlock(nx,ny,nz,HOTBAR[selected]);
-    }
-  }
+  if(!playing||inMode!='keyboard') return;
+  if(e.button==0) doMine();
+  else if(e.button==2) doPlace();
 });
 document.addEventListener('contextmenu',e=>e.preventDefault());
+function doMine(){ const hit=raycast(); if(hit) setBlock(hit.x,hit.y,hit.z,AIR); }
+function doPlace(){
+  const hit=raycast(); if(!hit) return;
+  const nx=hit.x+hit.face[0], ny=hit.y+hit.face[1], nz=hit.z+hit.face[2];
+  const cur=getBlock(nx,ny,nz);
+  if(!cur||cur==WATER){
+    const px=Math.floor(player.pos.x),pz=Math.floor(player.pos.z);
+    const inside = nx==px&&nz==pz&&(ny==Math.floor(player.pos.y)||ny==Math.floor(player.pos.y+1));
+    if(!inside) setBlock(nx,ny,nz,HOTBAR[selected]);
+  }
+}
 
 // ============ Sky & time ============
 let dayTime=.3, fastTime=false;
@@ -433,10 +458,94 @@ function updateSky(dt){
 
 // ============ Overlay / pointer lock ============
 const overlay=document.getElementById('overlay');
-overlay.onclick=()=>renderer.domElement.requestPointerLock();
-document.addEventListener('pointerlockchange',()=>{
-  overlay.style.display=document.pointerLockElement==renderer.domElement?'none':'flex';
+const infoEl=document.getElementById('info');
+const MODE_INFO={
+  keyboard:'WASD move · Space jump · Shift sneak · Mouse look<br>Left click break · Right click place · 1-0 select block<br>F flight · T time speed · Esc release mouse',
+  touch:'Left-side drag = move · right-side drag = look<br>JUMP / MINE / BUILD buttons · FLY toggles flight<br>Tap hotbar to select a block',
+  gamepad:'Left stick move · right stick look · A jump · B down<br>RT/RB break · LT/LB place · D-pad left/right hotbar',
+};
+overlay.querySelectorAll('#modeBtns button').forEach(b=>{
+  b.addEventListener('click',()=>{ inMode=b.dataset.mode; startPlay(); });
 });
+function startPlay(){
+  playing=true;
+  overlay.style.display='none';
+  infoEl.innerHTML=MODE_INFO[inMode];
+  document.getElementById('touchUI').style.display=inMode=='touch'?'block':'none';
+  if(inMode=='keyboard') renderer.domElement.requestPointerLock();
+}
+function pauseToMenu(){
+  playing=false;
+  virt.x=virt.z=0; virt.jump=virt.down=false;
+  document.getElementById('touchUI').style.display='none';
+  overlay.style.display='flex';
+}
+document.addEventListener('pointerlockchange',()=>{
+  if(inMode=='keyboard'&&!document.pointerLockElement&&playing) pauseToMenu();
+});
+
+// ============ Touch controls ============
+let joyPid=null, lookPid=null, joyCX=0, joyCY=0, lookLX=0, lookLY=0, mineTimer=null;
+const joyBase=document.getElementById('joyBase'), joyKnob=document.getElementById('joyKnob');
+renderer.domElement.addEventListener('pointerdown',e=>{
+  if(!playing||inMode!='touch') return;
+  if(joyPid===null && e.clientX<innerWidth*.45 && e.clientY>innerHeight*.30){
+    joyPid=e.pointerId; joyCX=e.clientX; joyCY=e.clientY;
+    joyBase.style.left=(joyCX-60)+'px'; joyBase.style.top=(joyCY-60)+'px'; joyBase.style.bottom='auto';
+  } else if(lookPid===null){
+    lookPid=e.pointerId; lookLX=e.clientX; lookLY=e.clientY;
+  }
+});
+renderer.domElement.addEventListener('pointermove',e=>{
+  if(e.pointerId==joyPid){
+    let dx=e.clientX-joyCX, dy=e.clientY-joyCY;
+    const d=Math.hypot(dx,dy); if(d>44){dx*=44/d; dy*=44/d;}
+    joyKnob.style.left=(41+dx)+'px'; joyKnob.style.top=(41+dy)+'px';
+    virt.x=dx/44; virt.z=-dy/44;
+  } else if(e.pointerId==lookPid){
+    player.yaw-=(e.clientX-lookLX)*.005;
+    player.pitch-=(e.clientY-lookLY)*.005;
+    player.pitch=Math.max(-1.55,Math.min(1.55,player.pitch));
+    lookLX=e.clientX; lookLY=e.clientY;
+  }
+});
+function endPointer(e){
+  if(e.pointerId==joyPid){joyPid=null;virt.x=0;virt.z=0;joyKnob.style.left='41px';joyKnob.style.top='41px';joyBase.style.left='26px';joyBase.style.top='auto';joyBase.style.bottom='90px';}
+  if(e.pointerId==lookPid) lookPid=null;
+}
+renderer.domElement.addEventListener('pointerup',endPointer);
+renderer.domElement.addEventListener('pointercancel',endPointer);
+function bindBtn(id,down,up){
+  const el=document.getElementById(id);
+  el.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();down();});
+  if(up){ el.addEventListener('pointerup',up); el.addEventListener('pointercancel',up); }
+}
+bindBtn('btnJump',()=>virt.jump=true,()=>virt.jump=false);
+bindBtn('btnFly',()=>{player.fly=!player.fly;player.vel.y=0;});
+bindBtn('btnMine',()=>{doMine();clearInterval(mineTimer);mineTimer=setInterval(doMine,250);},()=>clearInterval(mineTimer));
+bindBtn('btnPlace',()=>doPlace());
+
+// ============ Gamepad ============
+let gpMineCd=0, gpPlaceCd=0, prevBtns=[];
+function pollGamepad(dt){
+  const gps=navigator.getGamepads?navigator.getGamepads():[];
+  const gp=gps&&gps[0];
+  if(!gp){virt.x=0;virt.z=0;virt.jump=false;virt.down=false;return;}
+  const dz=v=>Math.abs(v)>.18?v:0;
+  virt.x=dz(gp.axes[0]); virt.z=-dz(gp.axes[1]);
+  player.yaw-=dz(gp.axes[2])*.055;
+  player.pitch=Math.max(-1.55,Math.min(1.55,player.pitch-dz(gp.axes[3])*.05));
+  virt.jump=!!(gp.buttons[0]&&gp.buttons[0].pressed);
+  virt.down=!!(gp.buttons[1]&&gp.buttons[1].pressed);
+  gpMineCd-=dt; gpPlaceCd-=dt;
+  const mine=(gp.buttons[7]&&gp.buttons[7].pressed)||(gp.buttons[5]&&gp.buttons[5].pressed);
+  const place=(gp.buttons[6]&&gp.buttons[6].pressed)||(gp.buttons[4]&&gp.buttons[4].pressed);
+  if(mine&&gpMineCd<=0){doMine();gpMineCd=.26;}
+  if(place&&gpPlaceCd<=0){doPlace();gpPlaceCd=.4;}
+  if(gp.buttons[15]&&gp.buttons[15].pressed&&!prevBtns[15]) select((selected+1)%HOTBAR.length);
+  if(gp.buttons[14]&&gp.buttons[14].pressed&&!prevBtns[14]) select((selected+HOTBAR.length-1)%HOTBAR.length);
+  prevBtns=gp.buttons.map(b=>b.pressed);
+}
 
 // ============ Boot ============
 for(let cx=-RADIUS;cx<=RADIUS;cx++)for(let cz=-RADIUS;cz<=RADIUS;cz++) genChunk(cx,cz);
@@ -449,17 +558,20 @@ let last=performance.now(), fpsT=0, frames=0, fps=0;
 function loop(now){
   requestAnimationFrame(loop);
   const dt=Math.min(.05,(now-last)/1000); last=now;
-  if(document.pointerLockElement==renderer.domElement) step(dt);
+  if(playing){
+    if(inMode=='gamepad') pollGamepad(dt);
+    step(dt);
+  }
   rebuildDirty();
   updateSky(dt);
-  const hit=document.pointerLockElement==renderer.domElement?raycast():null;
+  const hit=playing?raycast():null;
   hl.visible=!!hit;
   if(hit) hl.position.set(hit.x+.5,hit.y+.5,hit.z+.5);
   camera.position.copy(player.pos); camera.position.y+=EYE;
   camera.rotation.set(player.pitch,player.yaw,0,'YXZ');
   frames++; fpsT+=dt; if(fpsT>.5){fps=Math.round(frames/fpsT);frames=0;fpsT=0;}
   const p=player.pos;
-  ui.textContent=`${BLOCKS[HOTBAR[selected]].name}  |  fps ${fps}  |  xyz ${p.x|0},${p.y|0},${p.z|0}  ${player.fly?'| FLY':''}${inWater()?' | swimming':''}${fastTime?' | time x10':''}`;
+  ui.textContent=`${BLOCKS[HOTBAR[selected]].name}  |  fps ${fps}  |  xyz ${p.x|0},${p.y|0},${p.z|0}  ${player.fly?'| FLY':''}${inWater()?' | swimming':''}${fastTime?' | time x10':''}${inMode?' | '+inMode:''}`;
   renderer.render(scene,camera);
 }
 loop(performance.now());
